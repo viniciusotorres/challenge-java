@@ -1,6 +1,9 @@
 package com.example.config_service_api.service;
 
-import com.example.config_service_api.config.ConfigChangeEvent;
+import com.acme.config_contract.ConfigChangeEvent;
+import com.acme.config_contract.ConfigEventContract;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.example.config_service_api.dto.*;
 import com.example.config_service_api.entity.DataEntity;
 import com.example.config_service_api.entity.EnvironmentEntity;
@@ -11,7 +14,6 @@ import com.example.config_service_api.repository.EnvironmentRepository;
 import com.example.config_service_api.repository.HistoryConfigRepository;
 import com.example.config_service_api.utils.CustomCacheManager;
 import jakarta.persistence.EntityNotFoundException;
-import org.apache.tomcat.util.net.openssl.ciphers.Authentication;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
@@ -31,6 +33,8 @@ import java.util.UUID;
 
 @Service
 public class DataConfigService {
+
+    private static final String SYSTEM_USER = "system";
 
     private static final Logger logger = LoggerFactory.getLogger(DataConfigService.class);
 
@@ -64,7 +68,7 @@ public class DataConfigService {
         DataEntity dataEntity = buildDataEntity(dto, environment);
         dataRepository.save(dataEntity);
 
-        sendConfigEventToKafka(dataEntity, "CREATE", serviceName, operation);
+        sendConfigEventToKafka(dataEntity, ConfigEventContract.ACTION_CREATE, serviceName, operation);
 
         saveHistoryConfig(dataEntity, OperationType.CREATE, null, dataEntity.getValue(), null, dataEntity.getKey());
 
@@ -178,7 +182,7 @@ public class DataConfigService {
         logger.info("[{}] [{}] Configuração atualizada com sucesso. ID: {}, Key: {}, Old Value: {}, New Value: {}",
                 serviceName, operation, dataEntity.getId(), key, oldValue, newValue);
 
-        sendConfigEventToKafka(dataEntity, "UPDATE", serviceName, operation);
+        sendConfigEventToKafka(dataEntity, ConfigEventContract.ACTION_UPDATE, serviceName, operation);
 
         return ResponseDto.<DataConfigResponseDto>builder()
                 .data(responseDto)
@@ -201,7 +205,7 @@ public class DataConfigService {
         DataEntity dataEntity = dataRepository
                 .findByKeyAndEnvironmentNamespaceNameAndEnvironmentName(key, namespace, environment)
                 .orElseThrow(() -> {
-                    logger.error("[{}] [{}] Configuração não encontrada - Namespace: {}, Environment: {}, Key: {}",
+                    logger.warn("[{}] [{}] Configuração não encontrada - Namespace: {}, Environment: {}, Key: {}",
                             serviceName, operation, namespace, environment, key);
                     return new EntityNotFoundException(
                             String.format("Configuração '%s' não encontrada para namespace '%s' e ambiente '%s'",
@@ -267,7 +271,7 @@ public class DataConfigService {
 
         dataRepository.delete(dataEntity);
 
-        sendConfigEventToKafka(dataEntity, "DELETE", serviceName, operation);
+        sendConfigEventToKafka(dataEntity, ConfigEventContract.ACTION_DELETE, serviceName, operation);
 
         logger.info("[{}] [{}] Configuração excluída com sucesso. Namespace: {}, Environment: {}, Key: {}, ID: {}",
                 serviceName, operation, namespace, environment, key, dataId);
@@ -428,7 +432,7 @@ public class DataConfigService {
                 .newKey(newKey)
                 .oldValue(oldValue)
                 .newValue(newValue)
-                .changedBy("system")
+                .changedBy(getCurrentUsername())
                 .changedAt(LocalDateTime.now())
                 .operationType(type)
                 .build();
@@ -441,7 +445,7 @@ public class DataConfigService {
         logger.info("[{}] [{}] Enviando evento '{}' para Kafka. Config ID: {}, Chave: {}",
                 serviceName, operation, action, dataEntity.getId(), dataEntity.getKey());
 
-        String value = "DELETE".equals(action) ? null : dataEntity.getValue();
+        String value = ConfigEventContract.ACTION_DELETE.equals(action) ? null : dataEntity.getValue();
 
         ConfigChangeEvent event = new ConfigChangeEvent(
                 action,
@@ -465,13 +469,10 @@ public class DataConfigService {
         }
     }
 
+    /** Usuário autenticado que fez a mudança; fora de uma requisição (testes, jobs) usa o padrão. */
     private String getCurrentUsername() {
-        try {
-//            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-            return "system";
-        } catch (Exception e) {
-            return "system";
-        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null ? authentication.getName() : SYSTEM_USER;
     }
 
     // => Auxilia construir o DataEntity a partir do DTO

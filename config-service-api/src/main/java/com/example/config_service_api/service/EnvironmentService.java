@@ -48,7 +48,7 @@ public class EnvironmentService {
 
         logger.info("[{}] [{}] Namespace encontrado. ID: {}, Nome: {}", serviceName, operation, namespace.getId(), namespace.getName());
 
-        if (environmentRepository.existsByName(environmentName)) {
+        if (environmentRepository.existsByNameAndNamespaceId(environmentName, namespaceId)) {
             logger.warn("[{}] [{}] Ambiente duplicado detectado. Nome: {}", serviceName, operation, environmentName);
             throw new DataIntegrityViolationException(
                     String.format("Ambiente com nome '%s' já existe no namespace %s", environmentName, namespaceId)
@@ -167,7 +167,7 @@ public class EnvironmentService {
 
         logger.debug("[{}] [{}] Ambiente encontrado.  ID: {}, Nome: {}", serviceName, operation, environment.getId(), environment.getName());
 
-        if (!environment.getName().equals(dto.name()) && environmentRepository.existsByName(dto.name())) {
+        if (!environment.getName().equals(dto.name()) && environmentRepository.existsByNameAndNamespaceId(dto.name(), environment.getNamespace().getId())) {
             logger.warn("[{}] [{}] Nome de ambiente duplicado detectado - Nome: {}", serviceName, operation, dto.name());
             throw new DataIntegrityViolationException("Ambiente com nome já existente");
         }

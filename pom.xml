@@ -29,8 +29,10 @@
     </properties>
 
     <modules>
+        <module>config-contract</module>
         <module>config-service-api</module>
         <module>config-client-starter</module>
+        <module>config-demo-app</module>
     </modules>
 
     <dependencyManagement>

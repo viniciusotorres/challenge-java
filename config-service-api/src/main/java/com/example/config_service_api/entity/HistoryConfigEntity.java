@@ -32,7 +32,11 @@ public class HistoryConfigEntity {
     private String oldKey;
     private String newKey;
 
+    // Mesmo tipo de DataEntity.value: valores longos não podem estourar o histórico
+    @Column(columnDefinition = "TEXT")
     private String oldValue;
+
+    @Column(columnDefinition = "TEXT")
     private String newValue;
 
     private String changedBy;

@@ -12,7 +12,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -28,9 +27,11 @@ import java.time.Duration;
 @Slf4j
 public class RedisConfig {
 
-    @Bean
-    @Primary
-    public ObjectMapper cacheObjectMapper() {
+    /**
+     * Mapper exclusivo do Redis. Não é um bean de propósito: quando era @Primary, o Spring MVC
+     * também o usava e as respostas da API saíam com "@class" e listas no formato ["tipo", [...]].
+     */
+    private ObjectMapper cacheObjectMapper() {
         ObjectMapper mapper = new ObjectMapper();
 
         JavaTimeModule javaTimeModule = new JavaTimeModule();

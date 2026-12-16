@@ -1,68 +1,60 @@
 package com.acme.config_client_starter.configuration;
 
+import com.acme.config_contract.ConfigEventContract;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import java.time.Duration;
-import java.util.List;
-import java.util.Map;
 
 /**
- * Propriedades de configuração do client de configuração distribuída.
+ * Propriedades do SDK. "application" corresponde ao namespace da API e "profile" ao environment.
  */
-@ConfigurationProperties(prefix = "acme.config.client")
+@ConfigurationProperties(prefix = ConfigClientProperties.PREFIX)
 @Validated
 public class ConfigClientProperties {
 
-    /**
-     * Habilita o cliente de configuração distribuída
-     */
+    public static final String PREFIX = "acme.config.client";
+
+    private static final String DEFAULT_PROFILE = "default";
+    private static final String DEFAULT_BASE_URL = "http://localhost:8080";
+    private static final String DEFAULT_BOOTSTRAP_SERVERS = "localhost:9092";
+    private static final String DEFAULT_GROUP_ID = "config-client";
+    private static final String DEFAULT_SYNC_CRON = "0 */5 * * * ?";
+    private static final Duration DEFAULT_HTTP_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration DEFAULT_CACHE_TTL = Duration.ofHours(1);
+    private static final Duration DEFAULT_RETRY_DELAY = Duration.ofMillis(200);
+    private static final int DEFAULT_MAX_RETRIES = 2;
+
+    /** Habilita o SDK. */
     private boolean enabled = true;
 
-    /**
-     * Nome da aplicação para buscar configurações
-     */
+    /** Namespace das configurações desta aplicação. */
     @NotBlank
     private String application;
 
-    /**
-     * Perfil ativo da aplicação
-     */
-    private String profile = "default";
+    /** Environment (dev, prod...). */
+    private String profile = DEFAULT_PROFILE;
 
-    /**
-     * Configurações do servidor de configuração
-     */
+    @Valid
     @NotNull
     private Server server = new Server();
 
-    /**
-     * Configurações do Kafka
-     */
+    @Valid
     @NotNull
     private Kafka kafka = new Kafka();
 
-    /**
-     * Configurações do cache local
-     */
     @NotNull
     private Cache cache = new Cache();
 
-    /**
-     * Configurações de sincronização periódica
-     */
+    @Valid
     @NotNull
     private Sync sync = new Sync();
 
-    /**
-     * Configurações de retry e timeout
-     */
     @NotNull
     private Resilience resilience = new Resilience();
-
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -88,25 +80,18 @@ public class ConfigClientProperties {
     public Resilience getResilience() { return resilience; }
     public void setResilience(Resilience resilience) { this.resilience = resilience; }
 
-    /**
-     * Configurações do servidor de configuração
-     */
+    /** Acesso à API de configuração. */
     public static class Server {
-        /**
-         * URL base do servidor de configuração
-         */
+
         @NotBlank
-        private String baseUrl = "http://localhost:8080";
+        private String baseUrl = DEFAULT_BASE_URL;
 
-        /**
-         * Timeout para chamadas HTTP
-         */
-        private Duration timeout = Duration.ofSeconds(10);
+        private Duration timeout = DEFAULT_HTTP_TIMEOUT;
 
-        /**
-         * Headers HTTP customizados
-         */
-        private Map<String, String> headers = Map.of();
+        /** Usuário somente leitura da API. Sem valor padrão. */
+        private String username;
+
+        private String password;
 
         public String getBaseUrl() { return baseUrl; }
         public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
@@ -114,41 +99,26 @@ public class ConfigClientProperties {
         public Duration getTimeout() { return timeout; }
         public void setTimeout(Duration timeout) { this.timeout = timeout; }
 
-        public Map<String, String> getHeaders() { return headers; }
-        public void setHeaders(Map<String, String> headers) { this.headers = headers; }
+        public String getUsername() { return username; }
+        public void setUsername(String username) { this.username = username; }
+
+        public String getPassword() { return password; }
+        public void setPassword(String password) { this.password = password; }
     }
 
-    /**
-     * Configurações do Kafka
-     */
     public static class Kafka {
-        /**
-         * Habilita consumer Kafka para updates em tempo real
-         */
+
         private boolean enabled = true;
 
-        /**
-         * Bootstrap servers do Kafka
-         */
         @NotBlank
-        private String bootstrapServers = "localhost:9092";
+        private String bootstrapServers = DEFAULT_BOOTSTRAP_SERVERS;
 
-        /**
-         * Tópico para updates de configuração
-         */
         @NotBlank
-        private String topic = "config-changes";
+        private String topic = ConfigEventContract.DEFAULT_TOPIC;
 
-        /**
-         * Group ID do consumer
-         */
+        /** Prefixo do group id; cada instância recebe um sufixo próprio. */
         @NotBlank
-        private String groupId = "config-client";
-
-        /**
-         * Configurações adicionais do consumer
-         */
-        private Map<String, Object> consumerProperties = Map.of();
+        private String groupId = DEFAULT_GROUP_ID;
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -161,77 +131,25 @@ public class ConfigClientProperties {
 
         public String getGroupId() { return groupId; }
         public void setGroupId(String groupId) { this.groupId = groupId; }
-
-        public Map<String, Object> getConsumerProperties() { return consumerProperties; }
-        public void setConsumerProperties(Map<String, Object> consumerProperties) {
-            this.consumerProperties = consumerProperties;
-        }
     }
 
-    /**
-     * Configurações do cache local
-     */
     public static class Cache {
-        /**
-         * Habilita cache local
-         */
-        private boolean enabled = true;
 
-        /**
-         * Tamanho máximo do cache
-         */
-        @Positive
-        private long maxSize = 1000;
-
-        /**
-         * TTL das entradas do cache
-         */
-        private Duration ttl = Duration.ofHours(1);
-
-        /**
-         * Tempo para refresh das entradas
-         */
-        private Duration refreshAfterWrite = Duration.ofMinutes(30);
-
-        public boolean isEnabled() { return enabled; }
-        public void setEnabled(boolean enabled) { this.enabled = enabled; }
-
-        public long getMaxSize() { return maxSize; }
-        public void setMaxSize(long maxSize) { this.maxSize = maxSize; }
+        /** Depois deste prazo o SDK consulta a API de novo; se ela não responder, usa o último valor. */
+        private Duration ttl = DEFAULT_CACHE_TTL;
 
         public Duration getTtl() { return ttl; }
         public void setTtl(Duration ttl) { this.ttl = ttl; }
-
-        public Duration getRefreshAfterWrite() { return refreshAfterWrite; }
-        public void setRefreshAfterWrite(Duration refreshAfterWrite) {
-            this.refreshAfterWrite = refreshAfterWrite;
-        }
     }
 
-    /**
-     * Configurações de sincronização periódica
-     */
     public static class Sync {
-        /**
-         * Habilita sincronização periódica
-         */
+
         private boolean enabled = true;
 
-        /**
-         * Intervalo de sincronização (cron expression)
-         */
         @NotBlank
-        private String cron = "0 */5 * * * ?"; // A cada 5 minutos
+        private String cron = DEFAULT_SYNC_CRON;
 
-        /**
-         * Sincronização na inicialização
-         */
         private boolean onStartup = true;
-
-        /**
-         * Lista de configurações específicas para sincronizar
-         */
-        private List<String> keys = List.of();
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -241,58 +159,18 @@ public class ConfigClientProperties {
 
         public boolean isOnStartup() { return onStartup; }
         public void setOnStartup(boolean onStartup) { this.onStartup = onStartup; }
-
-        public List<String> getKeys() { return keys; }
-        public void setKeys(List<String> keys) { this.keys = keys; }
     }
 
-    /**
-     * Configurações de resiliência
-     */
     public static class Resilience {
-        /**
-         * Número máximo de tentativas
-         */
-        @Positive
-        private int maxRetries = 3;
 
-        /**
-         * Delay inicial para retry
-         */
-        private Duration retryDelay = Duration.ofSeconds(1);
+        private int maxRetries = DEFAULT_MAX_RETRIES;
 
-        /**
-         * Multiplicador para backoff exponencial
-         */
-        private double backoffMultiplier = 2.0;
-
-        /**
-         * Timeout para operações
-         */
-        private Duration timeout = Duration.ofSeconds(30);
-
-        /**
-         * Fallback para valores padrão quando configuração não encontrada
-         */
-        private boolean fallbackEnabled = true;
+        private Duration retryDelay = DEFAULT_RETRY_DELAY;
 
         public int getMaxRetries() { return maxRetries; }
         public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
 
         public Duration getRetryDelay() { return retryDelay; }
         public void setRetryDelay(Duration retryDelay) { this.retryDelay = retryDelay; }
-
-        public double getBackoffMultiplier() { return backoffMultiplier; }
-        public void setBackoffMultiplier(double backoffMultiplier) {
-            this.backoffMultiplier = backoffMultiplier;
-        }
-
-        public Duration getTimeout() { return timeout; }
-        public void setTimeout(Duration timeout) { this.timeout = timeout; }
-
-        public boolean isFallbackEnabled() { return fallbackEnabled; }
-        public void setFallbackEnabled(boolean fallbackEnabled) {
-            this.fallbackEnabled = fallbackEnabled;
-        }
     }
 }
