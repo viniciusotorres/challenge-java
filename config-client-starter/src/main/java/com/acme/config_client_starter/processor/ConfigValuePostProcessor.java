@@ -6,215 +6,98 @@ import com.acme.config_client_starter.event.ConfigUpdateEvent;
 import com.acme.config_client_starter.service.ConfigService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Post-processor para injeção automática de valores via @ConfigValue.
- * Suporta refresh automático quando configurações são atualizadas.
+ * Preenche os campos com {@link ConfigValue} e os atualiza quando a configuração muda.
+ * Age antes da inicialização do bean, quando ele ainda não foi envolvido por um proxy.
  */
-@Component
-@Order(Ordered.LOWEST_PRECEDENCE)
 public class ConfigValuePostProcessor implements BeanPostProcessor {
 
     private static final Logger logger = LoggerFactory.getLogger(ConfigValuePostProcessor.class);
 
-    private final ConfigService configService;
-    private final ConfigClientProperties properties;
+    private final ObjectProvider<ConfigService> configService;
+    private final ObjectProvider<ConfigClientProperties> properties;
+    private final Map<String, List<Target>> targets = new ConcurrentHashMap<>();
 
-    // Mapa para rastrear campos anotados que suportam auto-refresh
-    private final Map<String, FieldInfo> annotatedFields = new ConcurrentHashMap<>();
-
-    public ConfigValuePostProcessor(ConfigService configService,
-                                    ConfigClientProperties properties) {
+    public ConfigValuePostProcessor(ObjectProvider<ConfigService> configService,
+                                    ObjectProvider<ConfigClientProperties> properties) {
         this.configService = configService;
         this.properties = properties;
     }
 
     @Override
-    public Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException {
+    public Object postProcessBeforeInitialization(Object bean, String beanName) {
+        ReflectionUtils.doWithFields(bean.getClass(),
+                field -> inject(bean, beanName, field),
+                field -> field.isAnnotationPresent(ConfigValue.class));
         return bean;
     }
 
-    @Override
-    public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
-        Class<?> clazz = bean.getClass();
+    private void inject(Object bean, String beanName, Field field) {
+        ConfigValue annotation = field.getAnnotation(ConfigValue.class);
+        ConfigClientProperties client = properties.getObject();
+        String namespace = StringUtils.hasText(annotation.application()) ? annotation.application() : client.getApplication();
+        String environment = StringUtils.hasText(annotation.profile()) ? annotation.profile() : client.getProfile();
+        ReflectionUtils.makeAccessible(field);
 
-        ReflectionUtils.doWithFields(clazz, field -> {
-            ConfigValue annotation = field.getAnnotation(ConfigValue.class);
-            if (annotation != null) {
-                processConfigValueField(bean, field, annotation, beanName);
-            }
-        }, field -> field.isAnnotationPresent(ConfigValue.class));
+        Object value = configService.getObject()
+                .getValue(namespace, environment, annotation.value(), field.getType())
+                .map(Object.class::cast)
+                .orElseGet(() -> defaultValue(annotation, field));
 
-        return bean;
-    }
+        if (value != null) {
+            ReflectionUtils.setField(field, bean, value);
+        } else if (annotation.required()) {
+            throw new IllegalStateException(String.format(
+                    "Configuração obrigatória '%s' não encontrada para o campo %s.%s",
+                    annotation.value(), beanName, field.getName()));
+        }
 
-    /**
-     * Processa um field anotado com @ConfigValue
-     */
-    private void processConfigValueField(Object bean, Field field, ConfigValue annotation, String beanName) {
-        try {
-            field.setAccessible(true);
-
-            String namespace = resolveApplication(annotation);
-            String environment = resolveProfile(annotation);
-            String key = annotation.value();
-
-            Object value = resolveConfigValue(namespace, environment, key, field.getType(), annotation);
-
-            if (value != null) {
-                field.set(bean, value);
-
-                if (annotation.autoRefresh()) {
-                    String fullKey = String.format("%s:%s:%s", namespace, environment, key);
-                    annotatedFields.put(fullKey, new FieldInfo(bean, field, annotation, beanName));
-                    logger.debug("Registered field for auto-refresh: {}.{} -> {}",
-                            beanName, field.getName(), fullKey);
-                }
-
-                logger.debug("Injected config value: {} = {} into {}.{}",
-                        key, value, beanName, field.getName());
-            } else if (annotation.required()) {
-                throw new IllegalStateException(
-                        String.format("Required configuration key '%s' not found for field %s.%s",
-                                key, beanName, field.getName())
-                );
-            } else {
-                logger.debug("Optional config key '{}' not found for field {}.{}, using null",
-                        key, beanName, field.getName());
-            }
-
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException("Failed to inject config value", e);
+        // Registra mesmo sem valor: a configuração pode ser criada depois
+        if (annotation.autoRefresh()) {
+            String key = ConfigService.fullKey(namespace, environment, annotation.value());
+            targets.computeIfAbsent(key, unused -> new CopyOnWriteArrayList<>())
+                    .add(new Target(bean, field, annotation, beanName));
         }
     }
 
-    /**
-     * Resolve valor da configuração com fallbacks
-     */
-    private Object resolveConfigValue(String application, String profile, String key,
-                                      Class<?> fieldType, ConfigValue annotation) {
-
-        // 1. Tenta buscar valor específico
-        Object value = configService.getValue(application, profile, key, fieldType).orElse(null);
-
-        // 2. Se não encontrou e tem default, usa o default
-        if (value == null && StringUtils.hasText(annotation.defaultValue())) {
-            value = convertDefaultValue(annotation.defaultValue(), fieldType);
-        }
-
-        return value;
-    }
-
-    /**
-     * Converte valor padrão string para tipo específico
-     */
-    private Object convertDefaultValue(String defaultValue, Class<?> targetType) {
-        try {
-            return configService.convertValue(defaultValue, targetType);
-        } catch (Exception e) {
-            logger.warn("Failed to convert default value '{}' to type {}",
-                    defaultValue, targetType.getSimpleName(), e);
-            return null;
-        }
-    }
-
-    /**
-     * Resolve application da configuração
-     */
-    private String resolveApplication(ConfigValue annotation) {
-        if (StringUtils.hasText(annotation.application())) {
-            return annotation.application();
-        }
-        return properties.getApplication();
-    }
-
-    /**
-     * Resolve profile da configuração
-     */
-    private String resolveProfile(ConfigValue annotation) {
-        if (StringUtils.hasText(annotation.profile())) {
-            return annotation.profile();
-        }
-        return properties.getProfile();
-    }
-
-    /**
-     * Escuta eventos de atualização de configuração para fazer auto-refresh
-     */
     @EventListener
     public void handleConfigUpdate(ConfigUpdateEvent event) {
-        String fullKey = String.format("%s:%s:%s",
-                event.getApplication(), event.getProfile(), event.getConfigKey());
-
-        FieldInfo fieldInfo = annotatedFields.get(fullKey);
-        if (fieldInfo != null) {
+        String key = ConfigService.fullKey(event.getApplication(), event.getProfile(), event.getConfigKey());
+        for (Target target : targets.getOrDefault(key, List.of())) {
             try {
-                Object newValue = configService.convertValue(event.getNewValue(), fieldInfo.field.getType());
-                fieldInfo.field.set(fieldInfo.bean, newValue);
-
-                logger.info("Auto-refreshed field {}.{} with new value: {} (was: {})",
-                        fieldInfo.beanName, fieldInfo.field.getName(),
-                        event.getNewValue(), event.getOldValue());
-
-            } catch (Exception e) {
-                logger.error("Failed to auto-refresh field {}.{} for config update: {}",
-                        fieldInfo.beanName, fieldInfo.field.getName(), fullKey, e);
+                Object value = event.getNewValue() == null
+                        ? defaultValue(target.annotation(), target.field())
+                        : configService.getObject().convertValue(event.getNewValue(), target.field().getType());
+                // Um campo primitivo não aceita null: mantém o valor anterior
+                if (value != null || !target.field().getType().isPrimitive()) {
+                    ReflectionUtils.setField(target.field(), target.bean(), value);
+                    logger.info("Campo {}.{} atualizado", target.beanName(), target.field().getName());
+                }
+            } catch (RuntimeException e) {
+                logger.error("Valor incompatível para {}.{}; mantendo o anterior",
+                        target.beanName(), target.field().getName(), e);
             }
         }
     }
 
-    /**
-     * Obtém estatísticas dos campos registrados para auto-refresh
-     */
-    public Map<String, String> getRegisteredFieldsStats() {
-        Map<String, String> stats = new ConcurrentHashMap<>();
-
-        annotatedFields.forEach((key, fieldInfo) -> {
-            String fieldName = String.format("%s.%s", fieldInfo.beanName, fieldInfo.field.getName());
-            stats.put(key, fieldName);
-        });
-
-        return stats;
+    private Object defaultValue(ConfigValue annotation, Field field) {
+        return StringUtils.hasText(annotation.defaultValue())
+                ? configService.getObject().convertValue(annotation.defaultValue(), field.getType())
+                : null;
     }
 
-    /**
-     * Remove field do registro de auto-refresh (útil para cleanup)
-     */
-    public void unregisterField(String application, String profile, String key) {
-        String fullKey = String.format("%s:%s:%s", application, profile, key);
-        FieldInfo removed = annotatedFields.remove(fullKey);
-        if (removed != null) {
-            logger.debug("Unregistered field for auto-refresh: {}.{}",
-                    removed.beanName, removed.field.getName());
-        }
-    }
-
-    /**
-     * Informações sobre um campo anotado
-     */
-    private static class FieldInfo {
-        final Object bean;
-        final Field field;
-        final ConfigValue annotation;
-        final String beanName;
-
-        FieldInfo(Object bean, Field field, ConfigValue annotation, String beanName) {
-            this.bean = bean;
-            this.field = field;
-            this.annotation = annotation;
-            this.beanName = beanName;
-        }
+    private record Target(Object bean, Field field, ConfigValue annotation, String beanName) {
     }
 }

@@ -1,5 +1,9 @@
 package com.example.config_service_api.config;
 
+import com.acme.config_contract.ConfigChangeEvent;
+import com.acme.config_contract.ConfigEventContract;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.kafka.config.TopicBuilder;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.support.serializer.JsonSerializer;
@@ -16,6 +20,9 @@ import java.util.Map;
 @Configuration
 public class KafkaProducerConfig {
 
+    private static final int TOPIC_PARTITIONS = 1;
+    private static final int TOPIC_REPLICAS = 1;
+
     @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrapServers;
 
@@ -31,7 +38,7 @@ public class KafkaProducerConfig {
     @Value("${kafka.producer.buffer-memory:33554432}")
     private Long bufferMemory;
 
-    @Value("${kafka.topic.config-changes:config-changes}")
+    @Value("${kafka.topic.config-changes:" + ConfigEventContract.DEFAULT_TOPIC + "}")
     private String topicName;
 
     @Bean
@@ -55,12 +62,21 @@ public class KafkaProducerConfig {
         configProps.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 30000);
         configProps.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120000);
 
+        // O consumidor conhece o tipo pelo contrato, não por cabeçalho com nome de classe Java
+        configProps.put(JsonSerializer.ADD_TYPE_INFO_HEADERS, false);
+
         return new DefaultKafkaProducerFactory<>(configProps);
     }
 
     @Bean
     public KafkaTemplate<String, ConfigChangeEvent> kafkaTemplate() {
        return new KafkaTemplate<>(producerFactory());
+    }
+
+    /** Cria o tópico na subida da API, antes que qualquer SDK tente assiná-lo. */
+    @Bean
+    public NewTopic configChangesTopic() {
+        return TopicBuilder.name(topicName).partitions(TOPIC_PARTITIONS).replicas(TOPIC_REPLICAS).build();
     }
 
     public String getTopicName() {

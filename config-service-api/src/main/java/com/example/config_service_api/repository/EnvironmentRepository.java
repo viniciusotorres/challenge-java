@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface EnvironmentRepository extends JpaRepository<EnvironmentEntity, UUID> {
-    boolean existsByName(String name);
+    boolean existsByNameAndNamespaceId(String name, UUID namespaceId);
     Page<EnvironmentEntity> findByNamespaceId(UUID namespaceId, Pageable pageable);
     boolean existsByNamespaceId(UUID namespaceId);
     Optional<EnvironmentEntity> findByNamespaceNameAndName(String namespaceName, String environmentName);
